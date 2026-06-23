@@ -1,0 +1,219 @@
+// ADAPT-EDT — schéma de données (multi-rôles)
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum TeacherType {
+  PERMANENT
+  VACATAIRE
+}
+
+enum RoomType {
+  ORDINAIRE
+  LABO
+  INFO
+  AMPHI
+}
+
+enum Period {
+  MATIN
+  APRESMIDI
+}
+
+enum Role {
+  ADMIN
+  CHARGE
+  ENSEIGNANT
+}
+
+enum CalEventType {
+  TRIMESTRE
+  FERIE
+  EXAMEN
+  EVENEMENT
+}
+
+enum RequestStatus {
+  EN_ATTENTE
+  APPROUVE
+  REFUSE
+}
+
+// ---------- Utilisateurs ----------
+model User {
+  id           String   @id @default(cuid())
+  name         String
+  email        String   @unique
+  passwordHash String
+  role         Role     @default(ENSEIGNANT)
+  active       Boolean  @default(true)
+  teacher      Teacher? @relation(fields: [teacherId], references: [id], onDelete: SetNull)
+  teacherId    String?  @unique
+  createdAt    DateTime @default(now())
+}
+
+// Réglages du moteur (ligne unique, id = 1), pilotés par l'admin.
+model Settings {
+  id                           Int     @id @default(1)
+  enforceMorningForHeavy       Boolean @default(true)
+  spreadSubjects               Boolean @default(true)
+  compactDays                  Boolean @default(true)
+  allowTeacherAvailabilityEdit Boolean @default(true)
+  allowRoomRequests            Boolean @default(true)
+  maxHoursPerDayPerClass       Int     @default(0) // 0 = illimité
+  catchUpBehind                Boolean @default(false)
+}
+
+// ---------- Référentiel ----------
+model Teacher {
+  id              String         @id @default(cuid())
+  name            String
+  type            TeacherType    @default(PERMANENT)
+  maxHoursPerWeek Int            @default(24)
+  otherSchools    String?
+  availabilities  Availability[]
+  lessons         Lesson[]
+  roomRequests    RoomRequest[]
+  user            User?
+  createdAt       DateTime       @default(now())
+}
+
+model Subject {
+  id               String    @id @default(cuid())
+  name             String
+  code             String?
+  color            String    @default("#7FB3D5")
+  cognitiveLoad    Int       @default(3)
+  requiresRoomType RoomType?
+  lessons          Lesson[]
+  createdAt        DateTime  @default(now())
+}
+
+model Room {
+  id           String             @id @default(cuid())
+  name         String
+  capacity     Int                @default(40)
+  type         RoomType           @default(ORDINAIRE)
+  sessions     ScheduledSession[]
+  roomRequests RoomRequest[]
+  createdAt    DateTime           @default(now())
+}
+
+model Klass {
+  id           String        @id @default(cuid())
+  name         String
+  level        String?
+  size         Int           @default(40)
+  lessons      Lesson[]
+  roomRequests RoomRequest[]
+  createdAt    DateTime      @default(now())
+}
+
+model Timeslot {
+  id             String             @id @default(cuid())
+  day            Int
+  order          Int
+  startTime      String
+  endTime        String
+  period         Period             @default(MATIN)
+  availabilities Availability[]
+  sessions       ScheduledSession[]
+  roomRequests   RoomRequest[]
+
+  @@unique([day, order])
+}
+
+model Availability {
+  id         String   @id @default(cuid())
+  teacher    Teacher  @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  teacherId  String
+  timeslot   Timeslot @relation(fields: [timeslotId], references: [id], onDelete: Cascade)
+  timeslotId String
+
+  @@unique([teacherId, timeslotId])
+}
+
+model Lesson {
+  id           String             @id @default(cuid())
+  klass        Klass              @relation(fields: [klassId], references: [id], onDelete: Cascade)
+  klassId      String
+  subject      Subject            @relation(fields: [subjectId], references: [id], onDelete: Cascade)
+  subjectId    String
+  teacher      Teacher            @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  teacherId    String
+  hoursPerWeek Int                @default(2)
+  sessions     ScheduledSession[]
+  program      ProgramItem[]
+  createdAt    DateTime           @default(now())
+}
+
+// ---------- Calendrier académique ----------
+model CalendarEvent {
+  id        String       @id @default(cuid())
+  type      CalEventType
+  label     String
+  startDate DateTime
+  endDate   DateTime?
+  createdAt DateTime     @default(now())
+}
+
+// ---------- Demandes de salle (TP) ----------
+model RoomRequest {
+  id         String        @id @default(cuid())
+  teacher    Teacher       @relation(fields: [teacherId], references: [id], onDelete: Cascade)
+  teacherId  String
+  klass      Klass?        @relation(fields: [klassId], references: [id], onDelete: SetNull)
+  klassId    String?
+  room       Room          @relation(fields: [roomId], references: [id], onDelete: Cascade)
+  roomId     String
+  timeslot   Timeslot      @relation(fields: [timeslotId], references: [id], onDelete: Cascade)
+  timeslotId String
+  reason     String
+  status     RequestStatus @default(EN_ATTENTE)
+  createdAt  DateTime      @default(now())
+}
+
+// ---------- Cahier de texte (programme coché au fil de l'eau) ----------
+model ProgramItem {
+  id        String    @id @default(cuid())
+  lesson    Lesson    @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  lessonId  String
+  order     Int       @default(1)
+  title     String
+  done      Boolean   @default(false)
+  doneDate  DateTime?
+  notes     String?
+  createdAt DateTime  @default(now())
+}
+
+// ---------- Résultats de génération ----------
+model GenerationRun {
+  id           String             @id @default(cuid())
+  createdAt    DateTime           @default(now())
+  status       String             @default("OK")
+  placed       Int                @default(0)
+  total        Int                @default(0)
+  gaps         Int                @default(0)
+  morningRatio Float              @default(0)
+  unplaced     Json?
+  relaxations  Json?
+  sessions     ScheduledSession[]
+}
+
+model ScheduledSession {
+  id         String        @id @default(cuid())
+  run        GenerationRun @relation(fields: [runId], references: [id], onDelete: Cascade)
+  runId      String
+  lesson     Lesson        @relation(fields: [lessonId], references: [id], onDelete: Cascade)
+  lessonId   String
+  timeslot   Timeslot      @relation(fields: [timeslotId], references: [id])
+  timeslotId String
+  room       Room          @relation(fields: [roomId], references: [id])
+  roomId     String
+}
